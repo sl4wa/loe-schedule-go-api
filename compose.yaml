@@ -1,0 +1,32 @@
+# PostgreSQL for loe-schedule, on 127.0.0.1:5433 so it does not clash with a
+# local PostgreSQL or other containers on 5432.
+#
+#   docker compose up -d                          start
+#   docker compose exec db psql -U loe loe        a psql session
+#   docker compose down -v && docker compose up -d   drop the data and start over
+#
+# The init scripts run only on an empty volume: after a schema change, drop
+# the data as above.
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: loe
+      POSTGRES_PASSWORD: loe
+      POSTGRES_DB: loe
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      # Since PostgreSQL 18 the image keeps its data in
+      # /var/lib/postgresql/18/docker, so the volume is mounted one level up.
+      - pgdata:/var/lib/postgresql
+      - ./internal/store/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/02-test-database.sql:/docker-entrypoint-initdb.d/02-test-database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loe -d loe"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  pgdata:

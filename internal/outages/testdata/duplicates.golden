@@ -1,0 +1,5 @@
+StreetID  Street       Buildings  Period                    Comment               
+--------  -----------  ---------  ------------------------  ----------------------
+12        Street2      1, 2       01.01.2024 01:00 - 02:00  Last duplicate        
+12        Street       3, 4       01.01.2024 03:00 - 04:00  First line Second line
+13        Street Name  5, 6       02.01.2024 01:00 - 02:00  Special Tabbed Line   
