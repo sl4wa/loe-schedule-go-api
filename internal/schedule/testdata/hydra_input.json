@@ -1,0 +1,32 @@
+{
+  "hydra:member": [
+    {
+      "menuItems": [
+        {
+          "id": 100,
+          "rawHtml": "<p>Графік погодинних відключень на 13.02.2026</p><p>Інформація станом на 09:30 13.02.2026</p><p>Raw\tHTML</p>",
+          "description": "Description ignored"
+        },
+        {
+          "id": 101,
+          "rawHtml": "   ",
+          "description": "Графік погодинних відключень на 14.02.2026\nІнформація станом на 10:45 13.02.2026\nDescription fallback"
+        },
+        {
+          "id": 102,
+          "rawHtml": "",
+          "description": ""
+        },
+        {
+          "id": 103,
+          "children": [
+            {
+              "id": 104,
+              "description": "Графік погодинних відключень на 15.02.2026\r\nІнформація станом на 11:15 13.02.2026\r\nChild Text"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

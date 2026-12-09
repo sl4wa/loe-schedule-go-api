@@ -1,0 +1,13 @@
+{
+  "hydra:member": [
+    {
+      "id": 1,
+      "dateEvent": "2024-03-15T08:00:00+00:00",
+      "datePlanIn": "2024-03-15T16:00:00+00:00",
+      "koment": "Repair",
+      "city": {"name": "City"},
+      "street": {"id": 12, "name": "Street"},
+      "buildingNames": "10, 12"
+    }
+  ]
+}
