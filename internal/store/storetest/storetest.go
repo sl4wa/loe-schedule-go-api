@@ -79,7 +79,8 @@ func open(ctx context.Context, url, schema string) (*store.Store, error) {
 	return store.New(pool), nil
 }
 
-const truncate = `TRUNCATE subscriptions, photos, deliveries, schedule_days, schedule_etag, bot_offset
+const truncate = `TRUNCATE subscriptions, photos, deliveries, schedule_days, schedule_etag, bot_offset,
+idempotency_keys
 RESTART IDENTITY CASCADE`
 
 // Store returns the package's test store with every table empty, or skips

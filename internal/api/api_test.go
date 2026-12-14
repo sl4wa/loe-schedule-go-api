@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http/httptest"
@@ -37,6 +38,7 @@ type fakeStore struct {
 	mu    sync.Mutex
 	days  map[schedule.Date]string
 	users map[int64]store.User
+	keys  map[string]store.IdempotencyRecord
 	err   error // when set, every call fails with it
 }
 
@@ -47,6 +49,7 @@ func newFakeStore() *fakeStore {
 			42: {ChatID: 42, Group: "2.1", Version: 3},
 			43: {ChatID: 43, StreetName: "Шевченка", Building: "1", Version: 1},
 		},
+		keys: map[string]store.IdempotencyRecord{},
 	}
 }
 
@@ -101,6 +104,40 @@ func (f *fakeStore) Remove(_ context.Context, chatID int64) (bool, error) {
 	_, ok := f.users[chatID]
 	delete(f.users, chatID)
 	return ok, nil
+}
+
+func (f *fakeStore) ClaimKey(_ context.Context, key string, hash []byte) (store.IdempotencyRecord, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return store.IdempotencyRecord{}, false, f.err
+	}
+	if rec, ok := f.keys[key]; ok {
+		return rec, false, nil
+	}
+	f.keys[key] = store.IdempotencyRecord{RequestHash: hash}
+	return store.IdempotencyRecord{}, true, nil
+}
+
+func (f *fakeStore) SaveResponse(_ context.Context, key string, r store.SavedResponse) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	rec := f.keys[key]
+	rec.Response = &r
+	f.keys[key] = rec
+	return nil
+}
+
+func (f *fakeStore) ReleaseKey(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if rec, ok := f.keys[key]; ok && rec.Response == nil {
+		delete(f.keys, key)
+	}
+	return nil
 }
 
 var sampleOutages = []outages.Outage{{
@@ -486,4 +523,104 @@ type ctxStore struct {
 func (s *ctxStore) ScheduleDay(ctx context.Context, day schedule.Date) (string, bool, error) {
 	*s.seen = ctx
 	return s.fakeStore.ScheduleDay(ctx, day)
+}
+
+func TestIdempotencyKey(t *testing.T) {
+	const body = `{"chat_id": 50, "group": "1.1"}`
+	hash := sha256.Sum256([]byte(body))
+	withKey := map[string]string{"Idempotency-Key": "k1"}
+	saved := func(f *fakeStore) {
+		f.keys["k1"] = store.IdempotencyRecord{RequestHash: hash[:], Response: &store.SavedResponse{
+			Status: 201, Location: "/subscriptions/50", ETag: `"1"`, Body: []byte(`{"chat_id":50,"group":"1.1"}` + "\n"),
+		}}
+	}
+	running := func(f *fakeStore) { f.keys["k1"] = store.IdempotencyRecord{RequestHash: hash[:]} }
+	runRouteTests(t, []routeTest{
+		{
+			name: "new key", method: "POST", path: "/subscriptions", headers: withKey, body: body,
+			status: 201, wantBody: `{"chat_id":50,"group":"1.1"}`,
+			wantHeaders: map[string]string{"Idempotent-Replayed": "", "ETag": `"1"`},
+		},
+		{
+			name: "replay", method: "POST", path: "/subscriptions", headers: withKey, body: body, store: saved,
+			status: 201, wantBody: `{"chat_id":50,"group":"1.1"}`,
+			wantHeaders: map[string]string{
+				"Idempotent-Replayed": "true", "Location": "/subscriptions/50", "ETag": `"1"`,
+				"Content-Type": "application/json",
+			},
+		},
+		{
+			name: "other body", method: "POST", path: "/subscriptions", headers: withKey, body: `{"chat_id": 51}`,
+			store: saved, status: 422,
+		},
+		{name: "still running", method: "POST", path: "/subscriptions", headers: withKey, body: body, store: running, status: 409},
+		{
+			name: "key too long", method: "POST", path: "/subscriptions", body: body,
+			headers: map[string]string{"Idempotency-Key": strings.Repeat("k", 256)}, status: 400,
+		},
+		{
+			name: "longest key", method: "POST", path: "/subscriptions", body: body,
+			headers: map[string]string{"Idempotency-Key": strings.Repeat("k", 255)}, status: 201,
+		},
+		{name: "no token", method: "POST", path: "/subscriptions", headers: withKey, body: body, auth: "-", status: 401},
+		{
+			name: "store fails", method: "POST", path: "/subscriptions", headers: withKey, body: body,
+			store: func(f *fakeStore) { f.err = errors.New("database is down") }, status: 500,
+		},
+	})
+}
+
+// Retries on one server: a saved answer is replayed without subscribing
+// again, a 4xx is saved too, and a 5xx releases the key.
+func TestIdempotentRetries(t *testing.T) {
+	st := &flakyStore{fakeStore: newFakeStore(), fails: 1}
+	h := newTestServer(st, okOutages).Handler()
+	post := func(key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/subscriptions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", key)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	steps := []struct {
+		key, body string
+		status    int
+		replayed  bool
+	}{
+		{"a", `{"chat_id": 60}`, 500, false}, // Subscribe fails once
+		{"a", `{"chat_id": 60}`, 201, false}, // released: runs again
+		{"a", `{"chat_id": 60}`, 201, true},
+		{"b", `{"chat_id": 60}`, 409, false}, // a new key runs: already subscribed
+		{"b", `{"chat_id": 60}`, 409, true},
+		{"c", `{"chat_id": 0}`, 422, false},
+		{"c", `{"chat_id": 0}`, 422, true},
+	}
+	for i, s := range steps {
+		rec := post(s.key, s.body)
+		replayed := rec.Header().Get("Idempotent-Replayed") == "true"
+		if rec.Code != s.status || replayed != s.replayed {
+			t.Fatalf("step %d key %s: %d replayed %v, want %d %v; %s",
+				i+1, s.key, rec.Code, replayed, s.status, s.replayed, rec.Body)
+		}
+	}
+	if st.subscribes != 3 {
+		t.Errorf("Subscribe called %d times, want 3: replays must not run the request", st.subscribes)
+	}
+}
+
+// flakyStore fails the first fails calls to Subscribe and counts them all.
+type flakyStore struct {
+	*fakeStore
+	fails      int
+	subscribes int
+}
+
+func (s *flakyStore) Subscribe(ctx context.Context, chatID int64, group string) (bool, error) {
+	s.subscribes++
+	if s.fails > 0 {
+		s.fails--
+		return false, errors.New("database is down")
+	}
+	return s.fakeStore.Subscribe(ctx, chatID, group)
 }

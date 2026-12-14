@@ -513,3 +513,95 @@ func TestDropBefore(t *testing.T) {
 		t.Error("yesterday's photo was kept")
 	}
 }
+
+// A key is claimed once; the others see its hash, then its saved answer.
+// Release frees it, and an abandoned or expired key can be claimed again.
+func TestIdempotencyKeys(t *testing.T) {
+	st := storetest.Store(t)
+	hash, other := []byte("hash-1"), []byte("hash-2")
+	claim := func(key string, h []byte) (store.IdempotencyRecord, bool) {
+		t.Helper()
+		rec, claimed, err := st.ClaimKey(ctx, key, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec, claimed
+	}
+
+	if _, claimed := claim("k", hash); !claimed {
+		t.Fatal("a new key was not claimed")
+	}
+	if rec, claimed := claim("k", other); claimed || string(rec.RequestHash) != "hash-1" || rec.Response != nil {
+		t.Fatalf("claim of a running key = %+v, %v; want its hash and no response", rec, claimed)
+	}
+
+	want := store.SavedResponse{Status: 201, Location: "/subscriptions/7", ETag: `"1"`, Body: []byte(`{"chat_id":7}`)}
+	if err := st.SaveResponse(ctx, "k", want); err != nil {
+		t.Fatal(err)
+	}
+	rec, claimed := claim("k", hash)
+	if claimed || rec.Response == nil || rec.Response.Status != 201 || rec.Response.Location != want.Location ||
+		rec.Response.ETag != want.ETag || string(rec.Response.Body) != string(want.Body) {
+		t.Fatalf("claim of a finished key = %+v, %v; want the saved response", rec, claimed)
+	}
+	// A finished key is not released: its answer stands.
+	if err := st.ReleaseKey(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed := claim("k", hash); claimed {
+		t.Error("ReleaseKey freed a finished key")
+	}
+
+	// Without a Location or ETag they come back empty.
+	claim("n", hash)
+	if err := st.SaveResponse(ctx, "n", store.SavedResponse{Status: 422, Body: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := claim("n", hash); rec.Response == nil || rec.Response.Location != "" || rec.Response.ETag != "" {
+		t.Errorf("response without headers = %+v", rec.Response)
+	}
+
+	claim("r", hash)
+	if err := st.ReleaseKey(ctx, "r"); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed := claim("r", other); !claimed {
+		t.Error("a released key was not claimed again")
+	}
+
+	// A running key older than a minute was abandoned; any key older than a
+	// day has expired.
+	claim("a", hash)
+	storetest.Exec(t, st, `UPDATE idempotency_keys SET created_at = now() - interval '2 minutes' WHERE key = 'a'`)
+	if _, claimed := claim("a", other); !claimed {
+		t.Error("an abandoned key was not claimed again")
+	}
+	storetest.Exec(t, st, `UPDATE idempotency_keys SET created_at = now() - interval '25 hours' WHERE key = 'k'`)
+	if _, claimed := claim("k", other); !claimed {
+		t.Error("an expired key was not claimed again")
+	}
+}
+
+// Of many requests racing for one key, exactly one claims it.
+func TestIdempotencyKeyRace(t *testing.T) {
+	st := storetest.Store(t)
+	var claimed atomic.Int32
+	errs := make(chan error, 20)
+	for range 20 {
+		go func() {
+			_, ok, err := st.ClaimKey(ctx, "race", []byte("h"))
+			if ok {
+				claimed.Add(1)
+			}
+			errs <- err
+		}()
+	}
+	for range 20 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := claimed.Load(); n != 1 {
+		t.Errorf("%d requests claimed the key, want 1", n)
+	}
+}

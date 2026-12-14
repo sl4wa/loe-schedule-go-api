@@ -1,11 +1,12 @@
 // Package store keeps the bot's state in PostgreSQL (schema.sql):
 //
-//	subscriptions   one row per subscribed chat
-//	photos          rendered schedule images and their Telegram file_id
-//	deliveries      the outbox: one message to one subscriber, until sent
-//	schedule_days   the schedule texts last queued for today and tomorrow
-//	schedule_etag   the schedule API ETag and the day it was saved
-//	bot_offset      the next getUpdates offset
+//	subscriptions     one row per subscribed chat
+//	photos            rendered schedule images and their Telegram file_id
+//	deliveries        the outbox: one message to one subscriber, until sent
+//	schedule_days     the schedule texts last queued for today and tomorrow
+//	schedule_etag     the schedule API ETag and the day it was saved
+//	bot_offset        the next getUpdates offset
+//	idempotency_keys  saved answers to POST /subscriptions retries
 //
 // Every change of a subscription is one UPDATE of its row, so the bot and
 // the notifier never write back what the other changed. A notify pass

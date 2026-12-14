@@ -3,7 +3,7 @@
 //
 //	GET    /schedule/{date}                       a day's schedule in JSON
 //	GET    /schedule/{date}/groups/{group}/image  one group's PNG
-//	POST   /subscriptions                         subscribe a chat
+//	POST   /subscriptions                         subscribe a chat, Idempotency-Key
 //	GET    /subscriptions/{chat_id}               a subscription, with ETag
 //	PATCH  /subscriptions/{chat_id}               change its group, If-Match
 //	DELETE /subscriptions/{chat_id}               unsubscribe
@@ -31,6 +31,10 @@ type Store interface {
 	Subscribe(ctx context.Context, chatID int64, group string) (bool, error)
 	UpdateGroup(ctx context.Context, chatID int64, version int, group string) (store.User, error)
 	Remove(ctx context.Context, chatID int64) (bool, error)
+
+	ClaimKey(ctx context.Context, key string, hash []byte) (rec store.IdempotencyRecord, claimed bool, err error)
+	SaveResponse(ctx context.Context, key string, r store.SavedResponse) error
+	ReleaseKey(ctx context.Context, key string) error
 }
 
 // Outages fetches the provider's current outages.
@@ -71,7 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /schedule/{date}", s.getSchedule)
 	mux.HandleFunc("GET /schedule/{date}/groups/{group}/image", s.getGroupImage)
-	mux.Handle("POST /subscriptions", auth(http.HandlerFunc(s.createSubscription)))
+	mux.Handle("POST /subscriptions", auth(s.idempotent(http.HandlerFunc(s.createSubscription))))
 	mux.Handle("GET /subscriptions/{chat_id}", auth(http.HandlerFunc(s.getSubscription)))
 	mux.Handle("PATCH /subscriptions/{chat_id}", auth(http.HandlerFunc(s.patchSubscription)))
 	mux.Handle("DELETE /subscriptions/{chat_id}", auth(http.HandlerFunc(s.deleteSubscription)))

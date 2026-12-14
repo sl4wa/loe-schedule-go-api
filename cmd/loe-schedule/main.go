@@ -37,7 +37,7 @@ commands:
   notify    fetch the schedule and send changes to subscribers
   outages   print the provider's current outages
   users     print the subscribers with their Telegram profiles
-  api       serve the REST API (API_ADDR, API_TOKEN)
+  api       serve the REST API (API_ADDR, API_TOKEN; PPROF_ADDR for profiles)
 `
 
 var commands = map[string]func(ctx context.Context, log *slog.Logger) error{

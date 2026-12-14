@@ -81,6 +81,18 @@ func TestIntegration(t *testing.T) {
 	resp, body = do("POST", "/subscriptions", nil, `{"chat_id": 42}`)
 	expect(resp, body, 409)
 
+	// A retry with the same Idempotency-Key gets the first answer again.
+	key := map[string]string{"Idempotency-Key": "create-43"}
+	resp, body = do("POST", "/subscriptions", key, `{"chat_id": 43}`)
+	expect(resp, body, 201)
+	resp, body = do("POST", "/subscriptions", key, `{"chat_id": 43}`)
+	expect(resp, body, 201)
+	if resp.Header.Get("Idempotent-Replayed") != "true" || resp.Header.Get("ETag") != `"1"` {
+		t.Errorf("retry: Idempotent-Replayed %q, ETag %q", resp.Header.Get("Idempotent-Replayed"), resp.Header.Get("ETag"))
+	}
+	resp, body = do("POST", "/subscriptions", key, `{"chat_id": 44}`)
+	expect(resp, body, 422)
+
 	resp, body = do("GET", "/subscriptions/42", nil, "")
 	expect(resp, body, 200)
 	etag := resp.Header.Get("ETag")

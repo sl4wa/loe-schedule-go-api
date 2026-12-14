@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,5 +73,36 @@ func TestServeShutsDownGracefully(t *testing.T) {
 	}
 	if err := <-served; err != nil {
 		t.Errorf("serve = %v, want nil", err)
+	}
+}
+
+// The pprof server answers the profile index and a goroutine dump, and
+// nothing outside /debug/pprof/.
+func TestPprofServer(t *testing.T) {
+	srv := httptest.NewServer(newPprofServer(slog.New(slog.DiscardHandler)).Handler)
+	defer srv.Close()
+	tests := []struct {
+		path   string
+		status int
+		want   string
+	}{
+		{"/debug/pprof/", 200, "goroutine"},
+		{"/debug/pprof/goroutine?debug=1", 200, "goroutine profile:"},
+		{"/debug/pprof/cmdline", 200, ""},
+		{"/subscriptions", 404, ""},
+	}
+	for _, tt := range tests {
+		resp, err := http.Get(srv.URL + tt.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != tt.status || !strings.Contains(string(body), tt.want) {
+			t.Errorf("GET %s = %d, %.80q; want %d containing %q", tt.path, resp.StatusCode, body, tt.status, tt.want)
+		}
 	}
 }
