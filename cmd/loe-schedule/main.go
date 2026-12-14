@@ -5,6 +5,7 @@
 //	loe-schedule outages   print the provider's current outages
 //	loe-schedule users     print the subscribers with their profiles
 //	loe-schedule api       serve the REST API over the same data
+//	loe-schedule migrate   create or update the database tables
 //
 // Configuration comes from the environment and a .env file in the working
 // directory.
@@ -38,6 +39,7 @@ commands:
   outages   print the provider's current outages
   users     print the subscribers with their Telegram profiles
   api       serve the REST API (API_ADDR, API_TOKEN; PPROF_ADDR for profiles)
+  migrate   create or update the database tables; run after each update
 `
 
 var commands = map[string]func(ctx context.Context, log *slog.Logger) error{
@@ -46,6 +48,7 @@ var commands = map[string]func(ctx context.Context, log *slog.Logger) error{
 	"outages": runOutages,
 	"users":   runUsers,
 	"api":     runAPI,
+	"migrate": runMigrate,
 }
 
 func main() {

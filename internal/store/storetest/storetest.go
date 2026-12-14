@@ -26,9 +26,9 @@ import (
 
 var shared *store.Store
 
-// Main creates the schema afresh in the test database, applies schema.sql
-// there and runs the tests. Without TEST_DATABASE_URL it just runs them:
-// those that need the database skip.
+// Main creates the schema afresh in the test database, applies the
+// migrations there and runs the tests. Without TEST_DATABASE_URL it just
+// runs them: those that need the database skip.
 func Main(m *testing.M, schema string) int {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -44,7 +44,21 @@ func Main(m *testing.M, schema string) int {
 	return m.Run()
 }
 
+// open returns a store on a fresh schema with the migrations applied.
 func open(ctx context.Context, url, schema string) (*store.Store, error) {
+	st, err := openEmpty(ctx, url, schema)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := st.Migrate(ctx); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return st, nil
+}
+
+// openEmpty returns a store on a fresh, empty schema.
+func openEmpty(ctx context.Context, url, schema string) (*store.Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse TEST_DATABASE_URL: %w", err)
@@ -70,12 +84,6 @@ func open(ctx context.Context, url, schema string) (*store.Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect to test database: %w", err)
 	}
-	// With no arguments Exec uses the simple protocol, which runs every
-	// statement of the file.
-	if _, err := pool.Exec(ctx, store.Schema); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("apply schema.sql: %w", err)
-	}
 	return store.New(pool), nil
 }
 
@@ -94,6 +102,22 @@ func Store(t testing.TB) *store.Store {
 		t.Fatalf("truncate: %v", err)
 	}
 	return shared
+}
+
+// Empty returns a store on a fresh, empty schema of its own, without the
+// migrations, for testing them; it is closed when the test ends. It skips
+// the test when TEST_DATABASE_URL is not set.
+func Empty(t testing.TB, schema string) *store.Store {
+	t.Helper()
+	if shared == nil {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	st, err := openEmpty(context.Background(), os.Getenv("TEST_DATABASE_URL"), schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	return st
 }
 
 // Exec runs a statement on the test database, failing the test on error.

@@ -1,5 +1,5 @@
--- The loe-schedule database. Applied by the container's init scripts to the
--- loe database, and by the integration tests to a schema of loe_test, so
+-- 0001: the loe-schedule tables. `loe-schedule migrate` applies the
+-- migrations; the integration tests apply them to a schema of loe_test, so
 -- nothing here names a schema.
 
 -- One row per subscribed chat.
@@ -69,19 +69,3 @@ CREATE TABLE bot_offset (
     id            boolean PRIMARY KEY DEFAULT true CHECK (id),
     update_offset bigint NOT NULL
 );
-
--- POST /subscriptions with an Idempotency-Key header: the first request
--- holds the key and its answer is saved; a retry with the same key and body
--- gets that answer again. Keys are deleted after a day.
-CREATE TABLE idempotency_keys (
-    key          text    PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 255),
-    request_hash bytea   NOT NULL,       -- SHA-256 of the request body
-    status       integer,                -- NULL while the request runs
-    location     text,
-    etag         text,
-    body         bytea,
-    created_at   timestamptz NOT NULL DEFAULT now(),
-    CHECK ((status IS NULL) = (body IS NULL))
-);
-
-CREATE INDEX idempotency_keys_created ON idempotency_keys (created_at);

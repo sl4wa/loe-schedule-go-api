@@ -605,3 +605,49 @@ func TestIdempotencyKeyRace(t *testing.T) {
 		t.Errorf("%d requests claimed the key, want 1", n)
 	}
 }
+
+// The queue's next-delivery query and the idempotency cleanup can use their
+// partial and created_at indexes. Sequential scans are switched off: on the
+// near-empty test tables the planner would rightly prefer them.
+func TestQueriesUseIndexes(t *testing.T) {
+	st := storetest.Store(t)
+	tests := []struct {
+		name  string
+		query string
+		args  []any
+		index string
+	}{
+		{"next delivery", store.SelectNext, []any{5, []int64{}}, "deliveries_pending"},
+		{"expired keys", store.DeleteExpiredKeys, nil, "idempotency_keys_created"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tx, err := st.Pool().Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := tx.Query(ctx, "EXPLAIN "+tt.query, tt.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var plan strings.Builder
+			for rows.Next() {
+				var line string
+				if err := rows.Scan(&line); err != nil {
+					t.Fatal(err)
+				}
+				plan.WriteString(line + "\n")
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(plan.String(), tt.index) {
+				t.Errorf("the plan does not use %s:\n%s", tt.index, plan.String())
+			}
+		})
+	}
+}

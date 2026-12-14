@@ -1,4 +1,4 @@
-// Package store keeps the bot's state in PostgreSQL (schema.sql):
+// Package store keeps the bot's state in PostgreSQL (migrations/):
 //
 //	subscriptions     one row per subscribed chat
 //	photos            rendered schedule images and their Telegram file_id
@@ -7,6 +7,7 @@
 //	schedule_etag     the schedule API ETag and the day it was saved
 //	bot_offset        the next getUpdates offset
 //	idempotency_keys  saved answers to POST /subscriptions retries
+//	schema_migrations the migrations applied (migrate.go)
 //
 // Every change of a subscription is one UPDATE of its row, so the bot and
 // the notifier never write back what the other changed. A notify pass
@@ -17,7 +18,6 @@ package store
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 
@@ -25,11 +25,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// Schema creates the tables in an empty database or schema.
-//
-//go:embed schema.sql
-var Schema string
 
 // PostgreSQL error codes the store acts on.
 const (

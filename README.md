@@ -12,6 +12,7 @@ Requires Go 1.27 and Docker.
 docker compose up -d --wait        # PostgreSQL on 127.0.0.1:5433
 cp .env.example .env               # set TELEGRAM_BOT_TOKEN and API_TOKEN
 go build -o loe-schedule ./cmd/loe-schedule
+./loe-schedule migrate             # create or update the tables
 ```
 
 | Command | Purpose |
@@ -21,6 +22,7 @@ go build -o loe-schedule ./cmd/loe-schedule
 | `loe-schedule api` | Serves the REST API on `API_ADDR` |
 | `loe-schedule outages` | Prints current emergency outages |
 | `loe-schedule users` | Prints subscribers |
+| `loe-schedule migrate` | Applies new database migrations |
 
 Configuration is read from the environment and `.env`; see
 [.env.example](.env.example).
@@ -43,6 +45,10 @@ Listens on `127.0.0.1:8080` by default. `/subscriptions` requires
 ## How it works
 
 - State is in PostgreSQL: subscriptions, rendered images and a delivery queue.
+- The schema comes from the SQL files in `internal/store/migrations/`.
+  `loe-schedule migrate` applies the new ones in one transaction under an
+  advisory lock and records them in `schema_migrations`; run it after each
+  update. A database made before migrations is recognised as `0001`.
 - Each notify pass saves the new schedule and its deliveries in one
   transaction; workers then send them with `FOR UPDATE SKIP LOCKED`,
   respecting Telegram rate limits and retrying failures.
@@ -59,7 +65,10 @@ export TEST_DATABASE_URL='postgres://loe:loe@localhost:5433/loe_test?sslmode=dis
 go test -race ./...
 ```
 
-Without `TEST_DATABASE_URL` the database tests are skipped.
+Without `TEST_DATABASE_URL` the database tests are skipped. They also
+check the migrations and, with `EXPLAIN`, that the queue and key cleanup
+queries can use their indexes. The notifier's goroutine leak tests run in
+`testing/synctest` bubbles on a fake clock.
 
 ## Profile
 

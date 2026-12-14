@@ -43,8 +43,11 @@ type memStore struct {
 type memPhoto struct {
 	name   string
 	data   []byte
-	fileID string     // guarded by memStore.mu
-	upload sync.Mutex // held by the worker uploading the photo
+	fileID string // guarded by memStore.mu
+	// upload is held by the worker uploading the photo: a channel, not a
+	// sync.Mutex, so a worker waiting on it counts as blocked in synctest
+	// bubbles and their fake clock can move on.
+	upload chan struct{}
 }
 
 type memDelivery struct {
@@ -108,7 +111,7 @@ func (m *memStore) Enqueue(ctx context.Context, p store.Pass) error {
 		var photo *memPhoto
 		if b.Photo != nil {
 			if photo = photos[b.Photo]; photo == nil {
-				photo = &memPhoto{name: b.Photo.Name, data: b.Photo.Data}
+				photo = &memPhoto{name: b.Photo.Name, data: b.Photo.Data, upload: make(chan struct{}, 1)}
 				photos[b.Photo] = photo
 			}
 		}
@@ -165,8 +168,8 @@ func (m *memStore) Deliver(ctx context.Context, maxAttempts int, skip []int64, s
 	m.mu.Unlock()
 
 	if d.photo != nil && j.FileID == "" {
-		d.photo.upload.Lock()
-		defer d.photo.upload.Unlock()
+		d.photo.upload <- struct{}{}
+		defer func() { <-d.photo.upload }()
 		m.mu.Lock()
 		j.FileID = d.photo.fileID
 		m.mu.Unlock()

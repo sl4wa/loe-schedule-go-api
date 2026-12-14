@@ -5,8 +5,8 @@
 #   docker compose exec db psql -U loe loe        a psql session
 #   docker compose down -v && docker compose up -d   drop the data and start over
 #
-# The init scripts run only on an empty volume: after a schema change, drop
-# the data as above.
+# The init script, run only on an empty volume, creates the test database;
+# `loe-schedule migrate` creates and updates the tables.
 services:
   db:
     image: postgres:18-alpine
@@ -20,7 +20,6 @@ services:
       # Since PostgreSQL 18 the image keeps its data in
       # /var/lib/postgresql/18/docker, so the volume is mounted one level up.
       - pgdata:/var/lib/postgresql
-      - ./internal/store/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./db/02-test-database.sql:/docker-entrypoint-initdb.d/02-test-database.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U loe -d loe"]
